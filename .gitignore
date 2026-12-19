@@ -1,0 +1,22 @@
+build/
+dist/
+Soulforge.exe
+cmake-build*/
+*.o
+*.obj
+*.pdb
+*.ilk
+*.sav
+*.sav.bak
+*.sav.tmp
+smoke-test.log
+progression-test.log
+
+# Local generated reports and previews
+artifacts/
+screenshots/
+*.log
+__pycache__/
+.env
+.env.*
+*.settings
