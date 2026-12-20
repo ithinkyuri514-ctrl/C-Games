@@ -9,6 +9,9 @@ cmake-build*/
 *.sav
 *.sav.bak
 *.sav.tmp
+settings.cfg
+*.pcm
+/release-work/
 smoke-test.log
 progression-test.log
 

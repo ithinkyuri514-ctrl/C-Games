@@ -1,7 +1,7 @@
 """Bake authored Chinese text into a tiny, deterministic 12px C++ bitmap font.
 
 Only required Unicode codepoints are embedded. The game needs no system fonts,
-Python, Pillow, or external atlas at runtime. Regenerate after changing i18n.cpp.
+Python, Pillow, or external atlas at runtime. Regenerate after changing the game's Chinese text.
 """
 from pathlib import Path
 import argparse
@@ -19,7 +19,8 @@ def main():
     if not args.font.is_file():
         raise SystemExit(f"Font not found: {args.font}. Pass --font to select a CJK font.")
     chars = set("灵魂熔炉中文设置语言声音屏幕震动全屏开启关闭返回英文")
-    sources = sorted((ROOT / "src").glob("*.cpp")) + sorted((ROOT / "src").glob("*.inc")) + [ROOT / "src/i18n.h"]
+    sources = sorted(p for p in (ROOT / "src").rglob("*")
+                     if p.suffix in {".cpp", ".inc", ".h"} and p.name != "cjk_font.h")
     for source in sources:
         if source.is_file():
             chars.update(c for c in source.read_text(encoding="utf-8-sig") if ord(c) > 127)

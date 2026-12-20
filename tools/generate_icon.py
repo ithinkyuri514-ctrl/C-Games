@@ -42,7 +42,6 @@ d.rectangle((45, 32, 47, 34), fill=pale)
 d.point((21, 13), fill=teal)
 d.point((39, 6), fill=glow)
 
-im.save(asset_dir / "soulforge.png")
 large = im.resize((256, 256), Image.Resampling.NEAREST)
 large.save(asset_dir / "soulforge.ico", format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 print(asset_dir / "soulforge.ico")

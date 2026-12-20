@@ -4,6 +4,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include "test_saves.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <imm.h>
@@ -160,6 +161,7 @@ struct Keyboard {
   in.jump=held(VK_SPACE);in.attack=held('J');in.cast=held('K');in.dash=held(VK_SHIFT,'L');in.shift=held('Q');in.interact=held('E');in.heal=held('R');
   in.leftPressed=edge('A',VK_LEFT);in.rightPressed=edge('D',VK_RIGHT);in.upPressed=edge('W',VK_UP);in.downPressed=edge('S',VK_DOWN);
   in.jumpPressed=edge(VK_SPACE);in.attackPressed=edge('J');in.castPressed=edge('K');in.dashPressed=edge(VK_SHIFT,'L');in.shiftPressed=edge('Q');in.interactPressed=edge('E');in.healPressed=edge('R');
+  in.linePressed=edge('Z');in.casePressed=edge('C');in.skillPressed=edge('X');in.memorialPressed=edge('N');in.fieldPressed=edge('H');in.inventoryPressed=edge('B','I');in.harvest=held('F');in.harvestPressed=edge('F');in.buildPressed=edge('G');
   in.mapPressed=edge('M');in.codexPressed=edge(VK_TAB);in.questPressed=edge('V');in.escPressed=edge(VK_ESCAPE);in.enterPressed=edge(VK_RETURN)&&!current[VK_MENU];in.mutePressed=edge(VK_F10);
   if(d.ignoreReturn){in.enterPressed=false;if(!current[VK_RETURN])d.ignoreReturn=false;}
   for(int i=0;i<4;++i)in.numberPressed[i]=edge('1'+i,VK_NUMPAD1+i);
@@ -167,7 +169,7 @@ struct Keyboard {
   ScreenToClient(d.window,&mouse);RECT v=d.view();
   if(d.leftClick||d.rightClick)mouse=d.clickPosition;
   const POINT ui=pointerToUi(mouse,v);in.mouseX=ui.x;in.mouseY=ui.y;
-  in.mousePressed=d.leftClick;in.rightMousePressed=d.rightClick;
+  in.mouseHeld=d.leftDown;in.mousePressed=d.leftClick;in.rightMousePressed=d.rightClick;
   d.leftClick=d.rightClick=false;d.keyPressed.fill(false);return in;
  }
 };
@@ -175,12 +177,14 @@ struct Keyboard {
 void mergeEdges(sf::Input& dst,const sf::Input& src){
  if((src.mousePressed||src.rightMousePressed)&&!(dst.mousePressed||dst.rightMousePressed)){dst.mouseX=src.mouseX;dst.mouseY=src.mouseY;}
 #define SF_EDGE(name) dst.name=dst.name||src.name
+ SF_EDGE(linePressed);SF_EDGE(casePressed);SF_EDGE(skillPressed);SF_EDGE(memorialPressed);SF_EDGE(fieldPressed);SF_EDGE(inventoryPressed);SF_EDGE(harvestPressed);SF_EDGE(buildPressed);
  SF_EDGE(jumpPressed);SF_EDGE(attackPressed);SF_EDGE(castPressed);SF_EDGE(dashPressed);SF_EDGE(shiftPressed);SF_EDGE(interactPressed);SF_EDGE(healPressed);
  SF_EDGE(mapPressed);SF_EDGE(codexPressed);SF_EDGE(questPressed);SF_EDGE(escPressed);SF_EDGE(enterPressed);SF_EDGE(upPressed);SF_EDGE(downPressed);SF_EDGE(leftPressed);SF_EDGE(rightPressed);SF_EDGE(mutePressed);SF_EDGE(mousePressed);SF_EDGE(rightMousePressed);SF_EDGE(mouseMoved);
 #undef SF_EDGE
  for(int i=0;i<4;++i)dst.numberPressed[i]=dst.numberPressed[i]||src.numberPressed[i];
 }
 void clearEdges(sf::Input& in){
+ in.linePressed=in.casePressed=in.skillPressed=in.memorialPressed=in.fieldPressed=in.inventoryPressed=in.harvestPressed=in.buildPressed=false;
  in.jumpPressed=in.attackPressed=in.castPressed=in.dashPressed=in.shiftPressed=in.interactPressed=in.healPressed=false;
  in.mapPressed=in.codexPressed=in.questPressed=in.escPressed=in.enterPressed=in.upPressed=in.downPressed=in.leftPressed=in.rightPressed=in.mutePressed=in.mousePressed=in.rightMousePressed=in.mouseMoved=false;in.numberPressed.fill(false);
 }
@@ -213,16 +217,22 @@ HICON makeSoulIcon(){
  HBITMAP mask=CreateBitmap(32,32,1,1,nullptr);ICONINFO ii{};ii.fIcon=TRUE;ii.hbmColor=color;ii.hbmMask=mask;HICON icon=CreateIconIndirect(&ii);DeleteObject(color);DeleteObject(mask);return icon;
 }
 
+#include "review.inc"
+#include "review_bell.inc"
+#include "review_tow.inc"
+#include "review_duet.inc"
+#include "review_ferry.inc"
+#include "review_fathom.inc"
+#include "review_cast.inc"
+#include "review_roof.inc"
+#include "review_palm.inc"
+#include "review_motion.inc"
+
 int runHeadless(const std::vector<std::wstring>& args){
- const auto isolated=std::filesystem::temp_directory_path()/(L"Soulforge-check-"+std::to_wstring(GetCurrentProcessId()));
- std::filesystem::create_directories(isolated);
- // Game reads the CRT environment through std::getenv. Updating only the Win32
- // environment leaves the CRT's cached copy unchanged and would touch real saves.
- const std::string isolatedPath=isolated.string();
- if(_putenv_s("SOULFORGE_SAVE_DIR",isolatedPath.c_str())!=0)throw std::runtime_error("Could not isolate test save directory.");
- const char* verifiedPath=std::getenv("SOULFORGE_SAVE_DIR");
- if(!verifiedPath||isolatedPath!=verifiedPath)throw std::runtime_error("Test save isolation failed; refusing to run.");
+ sf::checks::SaveSandbox saves;
+ const auto& isolated=saves.path();
  sf::Game game;sf::Renderer renderer;
+ if(args[1]==L"--take")return takeFilm(game,renderer,args);
  if(args[1]==L"--platform-test"){
   std::ofstream log(args.size()>2?std::filesystem::path(args[2]):std::filesystem::path("platform-test.log"));int failures=0;
   auto check=[&](bool ok,const std::string& name){log<<(ok?"PASS ":"FAIL ")<<name<<'\n';if(!ok)++failures;};
@@ -296,24 +306,79 @@ int runHeadless(const std::vector<std::wstring>& args){
   log<<"SOULFORGE SOFTWARE SIMULATION + RENDER BENCHMARK\n";
   log<<"Resolution: "<<sf::ScreenW<<" x "<<sf::ScreenH<<". Fixed simulation step: 1/60 second. Samples: 180 frames per region.\n";
   log<<"Headless fixture: excludes window presentation, audio and real user input. Results do not measure end-to-end display latency.\n\n";
-  log<<std::fixed<<std::setprecision(3);game.newGame();game.save.seed=87421;game.rng=87421;double total=0;int frames=0;
-  for(int id:{0,1,2,3,9,5,12,4,6,8,11}){
-   game.mode=sf::Mode::Playing;game.spirit=id==3;game.enterRoom(id,id==0?288.f:570.f,128);game.player.invuln=999;game.player.hp=game.player.maxHp;
+  log<<std::fixed<<std::setprecision(3);game.newGame(87421);double total=0;int frames=0;
+  auto measure=[&](std::string label,bool shifting=false){
+   game.player.invuln=999;game.player.hp=game.player.maxHp;
    for(int i=0;i<30;++i){game.update(1.f/60.f,{});renderer.render(game);}
    auto begin=std::chrono::steady_clock::now();
-   for(int i=0;i<180;++i){game.update(1.f/60.f,{});renderer.render(game);}
+   for(int i=0;i<180;++i){
+    sf::Input key;key.shiftPressed=shifting&&i%40==0;
+    game.update(1.f/60.f,key);renderer.render(game);
+   }
    double milliseconds=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();total+=milliseconds;frames+=180;
-   log<<game.regionName()<<": "<<milliseconds/180<<" ms/frame; "<<180000/milliseconds<<" frames/s\n";
+   log<<label<<": "<<milliseconds/180<<" ms/frame; "<<180000/milliseconds<<" frames/s\n";
+  };
+  for(int id:{0,1,2,3,9,5,12,4,6,8,11}){
+   game.mode=sf::Mode::Playing;game.spirit=id==3;game.enterRoom(id,id==0?288.f:570.f,128);
+   measure(game.regionName());
+  }
+  game.spirit=false;game.enterRoom(0,162,448);measure("Inn / five Q transitions",true);
+  game.enterRoom(0,1170,448);measure("Mainland / boundary");
+  game.enterRoom(0,440,1670);measure("Fossil / whale",true);
+  game.save.city.unlocked=119;
+  sf::city::enter(game,0,0);game.route.panel=sf::city::Panel::None;measure("Downbell street",true);
+  sf::city::enter(game,119,9);game.route.panel=sf::city::Panel::None;measure("Last ward");
+  game.newGame(87421);
+  for(int i=0;i<sf::wake::count;i++){
+   sf::wake::enter(game,i);
+   int x=(sf::wake::shaft(i)+sf::wake::mouth(i))/2;
+   game.enterRoom(sf::wake::room,float(x*16+8),float(sf::wake::vault(i)*16));
+   measure("Workshop "+std::to_string(i+1),true);
   }
   log<<"\nOverall mean: "<<total/frames<<" ms/frame; "<<frames*1000/total<<" frames/s\n";
   return 0;
  }
- if(args[1]==L"--gallery"){
+ if(args[1]==L"--gallery"||args[1]==L"--cast-gallery"||args[1]==L"--bell-gallery"||args[1]==L"--tow-gallery"||args[1]==L"--duet-gallery"||args[1]==L"--river-gallery"||args[1]==L"--tide-gallery"||args[1]==L"--home-gallery"||args[1]==L"--roof-gallery"||args[1]==L"--palm-gallery"){
   if(args.size()<3)return 2;
   std::filesystem::path directory=args[2];std::filesystem::create_directories(directory);bool ok=true;
   auto capture=[&](const std::wstring& name){if(name.find(L"quest-accepted")!=0&&name!=L"quest-ready")game.questNoticeTime=0;game.player.invuln=0;game.time=3.2f;game.shake=0;renderer.render(game);ok=writeBitmap(directory/(name+L".bmp"),renderer)&&ok;};
-  capture(L"title");game.language=sf::Language::English;capture(L"title-en");game.language=sf::Language::Chinese;
-  game.newGame();game.save.seed=87421;game.rng=87421;
+  // The review suites below enter the world and create a test save.
+  // Capture the actual fresh-start menu before any suite changes it.
+  if(args[1]==L"--gallery"){
+    capture(L"title");game.language=sf::Language::English;
+    capture(L"title-en");game.language=sf::Language::Chinese;
+    game.mode=sf::Mode::Settings;
+    for(auto lang:{sf::Language::Chinese,sf::Language::English}){
+     game.language=lang;
+     const bool zh=lang==sf::Language::Chinese;
+     game.selected=0;game.screenShake=true;game.reducedMotion=false;capture(zh?L"settings-zh":L"settings-en");
+     game.selected=sf::SettingsMenu::Shake;game.screenShake=false;capture(zh?L"settings-camera-zh":L"settings-camera-en");
+     game.selected=sf::SettingsMenu::Motion;game.reducedMotion=true;capture(zh?L"settings-motion-zh":L"settings-motion-en");
+    }
+    game.mode=sf::Mode::Title;game.language=sf::Language::Chinese;game.selected=0;
+    game.reducedMotion=false;game.screenShake=true;
+  }
+  if(args[1]==L"--cast-gallery"||args[1]==L"--bell-gallery"){
+    reviewCompany(game,capture);renderer.characterAtlas(game);
+    ok=writeBitmap(directory/L"bell-cast-atlas.bmp",renderer)&&ok;
+    if(args[1]==L"--cast-gallery")return ok?0:3;
+  }
+  if(args[1]==L"--tide-gallery"||args[1]==L"--bell-gallery")reviewShore(game,capture);
+  if(args[1]==L"--tide-gallery")return ok?0:3;
+  if(args[1]==L"--river-gallery"||args[1]==L"--bell-gallery")reviewFerry(game,capture);
+  if(args[1]==L"--river-gallery")return ok?0:3;
+  if(args[1]==L"--home-gallery"){reviewBell(game,capture,true);return ok?0:3;}
+  if(args[1]==L"--bell-gallery"||args[1]==L"--palm-gallery")reviewPalm(game,capture);
+  if(args[1]==L"--palm-gallery")return ok?0:3;
+  if(args[1]==L"--bell-gallery"||args[1]==L"--roof-gallery")reviewRoof(game,capture);
+  if(args[1]==L"--roof-gallery")return ok?0:3;
+  if(args[1]!=L"--tow-gallery")reviewDuet(game,capture);
+  if(args[1]==L"--duet-gallery")return ok?0:3;
+  reviewTow(game,capture);
+  if(args[1]==L"--tow-gallery")return ok?0:3;
+  reviewBell(game,capture);
+  if(args[1]==L"--bell-gallery")return ok?0:3;
+  game.newGame(87421);
   for(int id:{0,1,2,3,9,5,12,4,6,8,11}){
    game.mode=sf::Mode::Playing;game.spirit=false;game.enterRoom(id,id==0?288.f:570.f,128);game.player.invuln=999;
    game.player.body=sf::Body(id%4);game.player.hp=game.player.maxHp;game.player.energy=game.player.maxEnergy;
@@ -332,12 +397,18 @@ int runHeadless(const std::vector<std::wstring>& args){
   game.save.bodies.fill(true);game.save.souls.fill(true);game.save.weapons.fill(true);game.save.visited.fill(true);game.save.traits={0,3,5};game.save.shards=89;game.applyTraits();
   game.enterRoom(0,288,448);game.roomBanner=0;game.messageTime=0;game.player.body=sf::Body::Moth;game.mode=sf::Mode::Forge;game.forgeTab=0;game.selected=1;capture(L"forge-body");
   game.forgeTab=1;game.selected=1;capture(L"forge-soul");game.forgeTab=3;game.selected=1;capture(L"forge-arsenal");game.forgeTab=2;game.selected=0;capture(L"forge-lineage");
+  game.mode=sf::Mode::Shop;game.selected=0;capture(L"shop-zh");game.language=sf::Language::English;capture(L"shop-en");game.language=sf::Language::Chinese;
+  {auto remembered=game.save;game.save.weapons.fill(false);game.save.souls.fill(false);game.save.bosses.fill(false);game.save.shards=5;game.mode=sf::Mode::Shop;game.selected=5;capture(L"shop-locked");game.selected=0;capture(L"shop-insufficient");game.save.shards=100;capture(L"shop-available");game.language=sf::Language::English;capture(L"shop-available-en");game.language=sf::Language::Chinese;game.save=remembered;}
+  game.forgeTab=1;game.selected=5;game.mode=sf::Mode::Forge;capture(L"forge-void");game.forgeTab=3;game.selected=5;capture(L"forge-chain");
+  for(int layer:{850,1200}){game.mode=sf::Mode::Playing;game.enterRoom(0,640,float(layer));game.roomBanner=game.messageTime=game.toastTime=0;game.nearObject=-1;capture(L"depth-"+std::to_wstring(layer));game.spirit=true;capture(L"depth-spirit-"+std::to_wstring(layer));game.spirit=false;}
+  for(int kind=10;kind<=12;kind++){game.mode=sf::Mode::Playing;game.enterRoom(kind==10?1:kind==11?3:5,696,448);game.roomBanner=game.messageTime=game.toastTime=0;game.nearObject=-1;for(auto&e:game.enemies)if(e.kind==kind){e.phase=1;e.attackPattern=kind==10?0:kind==11?2:1;e.telegraph=e.timer=.8f;e.aimX=game.player.x;e.aimY=game.player.y;}capture(L"boss-warning-"+std::to_wstring(kind));}
+  game.enterRoom(0,288,448);
   game.mode=sf::Mode::Map;capture(L"map");game.mode=sf::Mode::Codex;game.lorePage=0;capture(L"journal");
   game.save.collected[10]=true;game.save.collected[11]=true;game.lorePage=1;capture(L"journal-lore");
   game.mode=sf::Mode::Dialogue;game.npcId=0;game.dialogueNode=0;game.selected=0;capture(L"dialogue-keeper");
   game.language=sf::Language::English;capture(L"dialogue-en");game.language=sf::Language::Chinese;
   game.npcId=4;capture(L"dialogue-wanderer");
-  game.npcId=6;capture(L"dialogue-ferryman");game.npcId=7;capture(L"dialogue-unwritten");
+  game.spirit=true;game.npcId=6;capture(L"dialogue-ferryman");game.npcId=7;capture(L"dialogue-unwritten");game.spirit=false;
   game.npcId=0;game.dialogueNode=0;sf::chooseDialogue(game,1);capture(L"quest-accepted-dialogue");game.mode=sf::Mode::Playing;capture(L"quest-accepted");
   game.mode=sf::Mode::Quests;game.selected=1;game.questScroll=0;capture(L"quests-active");
   game.language=sf::Language::English;capture(L"quests-active-en");game.selected=2;capture(L"quests-pages-en");game.selected=7;capture(L"quests-page-2-en");game.language=sf::Language::Chinese;capture(L"quests-page-2-zh");game.selected=1;
@@ -349,9 +420,10 @@ int runHeadless(const std::vector<std::wstring>& args){
   for(int outcome=1;outcome<=4;++outcome){game.save.endingOutcome=outcome;capture(L"ending-"+std::to_wstring(outcome));}
   capture(L"ending");
   for(int outcome=1;outcome<=4;++outcome){game.save.endingOutcome=outcome;game.mode=sf::Mode::Playing;game.spirit=false;game.enterRoom(12,570,448);game.roomBanner=0;game.nearObject=-1;capture(L"dawn-outcome-"+std::to_wstring(outcome));}
-  game.save.endingOutcome=4;game.mode=sf::Mode::Dialogue;game.npcId=7;game.dialogueNode=0;capture(L"dialogue-after-dawn");
-  game.mode=sf::Mode::Settings;game.selected=0;capture(L"settings-zh");game.language=sf::Language::English;capture(L"settings-en");game.language=sf::Language::Chinese;
+  game.save.endingOutcome=4;game.mode=sf::Mode::Dialogue;game.spirit=true;game.npcId=7;game.dialogueNode=0;capture(L"dialogue-after-dawn");
+  ok=reviewCampaign(game,renderer,capture)&&ok;
   renderer.characterAtlas(game);ok=writeBitmap(directory/L"character-atlas.bmp",renderer)&&ok;
+  game.language=sf::Language::English;renderer.characterAtlas(game);ok=writeBitmap(directory/L"character-atlas-en.bmp",renderer)&&ok;
   std::ofstream note(directory/L"README.txt");note<<"Deterministic renderer fixtures for visual review. These images show real game rendering with seeded test states; they are not a recorded playthrough.\n";
   return ok?0:3;
  }
@@ -378,7 +450,7 @@ int runHeadless(const std::vector<std::wstring>& args){
  }
  int pathIndex=2;
  if(args[1]==L"--play-screenshot"||args[1]==L"--scene-screenshot"){
-  game.newGame();
+  game.newGame(87421);
   if(args[1]==L"--scene-screenshot"){
    if(args.size()<4)return 2;
    int roomId=std::stoi(args[2]);if(roomId<0||roomId>=int(game.rooms.size()))return 2;
@@ -396,7 +468,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
  try {
   int argc=0;LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);std::vector<std::wstring> args;
   if(argv){for(int i=0;i<argc;++i)args.emplace_back(argv[i]);LocalFree(argv);}
- headless=args.size()>1&&(args[1]==L"--smoke-test"||args[1]==L"--screenshot"||args[1]==L"--play-screenshot"||args[1]==L"--scene-screenshot"||args[1]==L"--gallery"||args[1]==L"--benchmark"||args[1]==L"--platform-test");
+ headless=args.size()>1&&(args[1]==L"--take"||args[1]==L"--smoke-test"||args[1]==L"--screenshot"||args[1]==L"--play-screenshot"||args[1]==L"--scene-screenshot"||args[1]==L"--gallery"||args[1]==L"--cast-gallery"||args[1]==L"--bell-gallery"||args[1]==L"--tow-gallery"||args[1]==L"--duet-gallery"||args[1]==L"--river-gallery"||args[1]==L"--tide-gallery"||args[1]==L"--home-gallery"||args[1]==L"--roof-gallery"||args[1]==L"--palm-gallery"||args[1]==L"--benchmark"||args[1]==L"--platform-test");
   if(headless)return runHeadless(args);
   InstanceLock instanceLock;
   HWND existing=FindWindowW(L"SoulforgeWindow",nullptr);
@@ -409,12 +481,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
   if(!RegisterClassExW(&wc))return 1;
   RECT size{0,0,1280,720};AdjustWindowRect(&size,WS_OVERLAPPEDWINDOW,FALSE);
   int x=std::max(0,(GetSystemMetrics(SM_CXSCREEN)-int(size.right-size.left))/2),y=std::max(0,(GetSystemMetrics(SM_CYSCREEN)-int(size.bottom-size.top))/2);
-  HWND window=CreateWindowExW(0,wc.lpszClassName,L"SOULFORGE 0.5 — The Long Road",WS_OVERLAPPEDWINDOW,x,y,size.right-size.left,size.bottom-size.top,nullptr,nullptr,instance,&display);
+  HWND window=CreateWindowExW(0,wc.lpszClassName,L"SOULFORGE 0.8 — Until Morning",WS_OVERLAPPEDWINDOW,x,y,size.right-size.left,size.bottom-size.top,nullptr,nullptr,instance,&display);
   if(!window)return 2;
   renderer.render(game);
   if(game.toggleFullscreenRequested){if(display.fullscreen!=game.fullscreen)display.toggleFullscreen();game.toggleFullscreenRequested=false;}
   game.fullscreen=display.fullscreen;ShowWindow(window,show);UpdateWindow(window);
-  Keyboard keyboard;sf::Input pending;auto last=std::chrono::steady_clock::now();double accumulator=0;bool wasFocused=true,started=false;
+  Keyboard keyboard;sf::Input pending;auto last=std::chrono::steady_clock::now();double accumulator=0;bool wasFocused=true;
   while(display.running&&!game.quit){
    const bool fullscreenBeforeMessages=display.fullscreen;
    MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){if(msg.message==WM_QUIT)display.running=false;TranslateMessage(&msg);DispatchMessageW(&msg);}
@@ -428,18 +500,19 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
    bool changed=false;
    while(accumulator>=1.0/60.0){
     if(focused){
-     game.update(1.f/60.f,pending);if(game.mode==sf::Mode::Playing)started=true;
+     game.update(1.f/60.f,pending);
      if(game.toggleFullscreenRequested){if(display.fullscreen!=game.fullscreen)display.toggleFullscreen();game.fullscreen=display.fullscreen;game.toggleFullscreenRequested=false;game.writeSettings();}
      for(const auto& event:game.sounds)audio.play(event.id,event.volume);
      game.sounds.clear();
     }
     clearEdges(pending);accumulator-=1.0/60.0;changed=true;
    }
-   audio.setAmbient(game.spirit,game.biome());audio.setMuted(game.muted||!focused);
+   if(changed)audio.setAmbient(game);
+   audio.setMuted(game.muted||!focused);
    if(changed&&!IsIconic(window)){renderer.render(game);HDC dc=GetDC(window);display.present(dc);ReleaseDC(window,dc);}
    std::this_thread::sleep_for(std::chrono::milliseconds(focused?1:20));
   }
-  if(started)game.writeSave();
+  if(game.journeyActive)game.writeSave();
   DestroyWindow(window);UnregisterClassW(wc.lpszClassName,instance);if(icon)DestroyIcon(icon);return 0;
  }catch(const std::exception& e){
   if(headless){std::ofstream log("smoke-test.log",std::ios::app);log<<"ERROR "<<e.what()<<'\n';}

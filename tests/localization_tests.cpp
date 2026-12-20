@@ -1,10 +1,9 @@
+#include "test_saves.h"
 #include "game.h"
 #include "cjk_font.h"
 #include <algorithm>
-#include <chrono>
 #include <cctype>
 #include <cstdlib>
-#include <filesystem>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -22,19 +21,14 @@ std::vector<uint32_t> codepoints(const std::string&s){
 int main(){
     using namespace sf;
     try {
-        auto root=std::filesystem::temp_directory_path()/("soulforge-localization-"+std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count()));
-        std::filesystem::create_directories(root);
-#ifdef _WIN32
-        if(_putenv_s("SOULFORGE_SAVE_DIR",root.string().c_str())!=0)throw std::runtime_error("Unable to isolate localization fixture");
-#else
-        if(setenv("SOULFORGE_SAVE_DIR",root.string().c_str(),1)!=0)throw std::runtime_error("Unable to isolate localization fixture");
-#endif
-        if(!std::getenv("SOULFORGE_SAVE_DIR")||std::filesystem::path(std::getenv("SOULFORGE_SAVE_DIR"))!=root)throw std::runtime_error("CRT environment mismatch");
+        sf::checks::SaveSandbox saves;
         Game g;
         for(const auto&r:g.rooms)if(r.playable){add(r.name);add(r.subtitle);for(const auto&d:r.districts){add(d.name);add(d.subtitle);}for(const auto&o:r.objects){add(o.label);add(o.text);}}
         for(const auto&t:traitCatalog()){add(t.name);add(t.description);add("INHERITED: "+t.name);}
-        for(int i=0;i<4;i++)add(bodyName(Body(i)));
-        for(int i=0;i<3;i++){add(soulName(Soul(i)));add(weaponName(Weapon(i)));}
+        for(int i=0;i<pack::bodyCount;i++)add(bodyName(Body(i)));
+        for(int i=0;i<pack::soulCount;i++)add(soulName(Soul(i)));
+        for(int i=0;i<pack::weaponCount;i++)add(weaponName(Weapon(i)));
+        for(const auto& item:shopCatalog()){add(item.name);add(item.description);}
         for(int state=0;state<12;state++){
             g.save=Save{};
             if(state>=1)g.save.storyFlags.fill(true);
@@ -43,7 +37,7 @@ int main(){
             if(state==4){g.save.storyFlags.fill(false);g.save.storyFlags[13]=true;}
             if(state==5){g.save.storyFlags.fill(false);g.save.storyFlags[14]=true;}
             if(state>=6){g.save.storyFlags.fill(false);g.save.bosses.fill(state>=7);g.save.endingOutcome=state>=7?state-7:0;g.save.storyFlags[19]=state==6;}
-            for(int npc=0;npc<8;npc++)for(int node=0;node<4;node++){
+            for(int npc=0;npc<16;npc++)for(int node=0;node<10;node++){
                 g.npcId=npc;g.dialogueNode=node;auto v=dialogueView(g);add(v.speaker);add(v.title);add(v.text);for(const auto&s:v.options)add(s);
             }
             for(const auto&e:journalEntries(g)){add(e.title);add(e.text);}
@@ -60,8 +54,28 @@ int main(){
             for(const auto&q:questEntries(g)){add(q.title);add(q.objective);add(q.reward);add("MAIN OBJECTIVE UPDATED: "+q.objective);}
         }
         for(const char*s:{"AREA CLEARED - THE FORWARD SHORTCUT IS OPEN","RESPAWN POINT SET - CLEARED ENEMIES STAY CLEARED","Clear the remaining enemies in this refuge to open its forward shortcut."})add(s);
-        for(const char* s:{"Only an Abyssal body in the spirit realm can follow this drowned current.","Eight recovered memories can name this doorway. Return with them in the spirit realm.","The horizon will not open while the Hollow Sovereign still holds the Crown.","THE DAY AFTER THE FIRE","MAL","SERA","The first kiln cools. Names return to living voices, and the Veil becomes a shore that anyone may cross. When the borrowed light fades, dawn rises without a furnace to command it. For the first time, the world is allowed to change."})add(s);
-        for(const char* s:{"SETTINGS","LANGUAGE","AUDIO","SCREEN SHAKE","FULLSCREEN","RETURN","ON","OFF","BEGIN A NEW JOURNEY","CONTINUE JOURNEY","THE FORGEMASTER'S JOURNAL","LEAVE THE FORGE","MEMORY INSCRIBED","THE CINDER WARDEN / EXPOSED","THE HOLLOW SOVEREIGN / UNBOUND","The starbridge is silent. Align the Dawn in matter and the Dusk in spirit.","This mechanism remembers sunlight. Return to the material realm with Q.","The resonator holds its note across both worlds.","THE STARBRIDGE AWAKENS - 30 shards. The eastern gate leads to the First Kiln.","DAWN ALIGNED - its counterpart waits on the blue stair in the spirit realm.","DUSK ALIGNED - its counterpart waits on the amber stair in the material realm.","Gather 30 shards to temper your vessel.","R TEMPER: 30 SHARDS / +10 VITALITY  (0/5)","[ E ]  SOULFORGE","SHARDS 42"})add(s);
+        for(const char* s:{"Only an Abyssal body in the spirit realm can follow this drowned current.","Eight recovered memories can name this doorway. Return with them in the spirit realm.","The horizon will not open while the Hollow Sovereign still holds the Crown.","THE MAIDEN VOYAGE","MAL","SERA","The maiden voyage of Tomorrow","Tomorrow is afloat. The dock at Dawn remains open. There are other names to remember in Downbell."})add(s);
+        for(const char* s:{"SETTINGS","LANGUAGE","AUDIO","SCREEN SHAKE","MOTION DETAIL","FULL","REDUCED","FACES, GESTURES AND AMBIENT EFFECTS","CAMERA ONLY. DOES NOT CHANGE FACES.","FULLSCREEN","RETURN","ON","OFF","BEGIN A NEW JOURNEY","CONTINUE JOURNEY","THE FORGEMASTER'S JOURNAL","LEAVE THE FORGE","MEMORY INSCRIBED","THE CINDER WARDEN","THE HOLLOW SOVEREIGN","UNBOUND","The inheritance is sealed. Align Dawn in matter and Dusk in spirit.","This mechanism remembers sunlight. Return to the material realm with Q.","The resonator holds its note across both worlds.","RESONANCE COMPLETE - 30 shards. The sealed observatory inheritance is awake.","DAWN ALIGNED - its counterpart waits on the blue stair in the spirit realm.","DUSK ALIGNED - its counterpart waits on the amber stair in the material realm.","Gather 30 shards to temper your vessel.","R TEMPER: 30 SHARDS / +10 VITALITY  (0/5)","[ E ]  SOULFORGE","SHARDS 42"})add(s);
+        // The ink changes after the reunion. A checkpoint inside the
+        // last conversation still belongs to the night at the bedside.
+        for(int state=0;state<4;state++){
+            g.save={};g.save.bosses[2]=state>0;
+            g.save.bell.home.pending=state==1?harbor::Pier:0;
+            g.save.bell.home.returned=state==2;
+            for(auto language:{Language::Chinese,Language::English}){
+                g.language=language;
+                const auto entries=journalEntries(g);
+                auto contains=[&](const std::string& key){
+                    return std::any_of(entries.begin(),entries.end(),[&](const LoreEntry& e){return e.title==key;});
+                };
+                const bool zh=language==Language::Chinese,awake=state>=2;
+                if(contains(zh?"醒来之后":"After waking")!=awake||
+                   contains(zh?"那一夜 · 两界重叠之处":"Two shores that night")!=awake||
+                   contains(zh?"今夜 · 两界重叠之处":"Two shores")==awake)
+                    throw std::runtime_error("journal time conflicts with the reunion");
+                if(zh)for(const auto& e:entries){add(e.title);add(e.text);}
+            }
+        }
         int untranslated=0,englishChanged=0;std::set<uint32_t> missingGlyphs;
         for(const auto&s:phrases){
             if(translate(s,Language::English)!=s){englishChanged++;std::cout<<"FAIL English changed: "<<s<<'\n';}

@@ -1,6 +1,6 @@
+#include "test_saves.h"
 #include "game.h"
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -19,20 +19,9 @@ namespace {
 using namespace sf;
 namespace fs=std::filesystem;
 constexpr float Step=1.f/60.f;
-fs::path testRoot,activeDir;
+fs::path activeDir;
 void check(bool condition,const std::string& message){if(!condition)throw std::runtime_error(message);}
 bool close(float a,float b,float epsilon=.08f){return std::abs(a-b)<=epsilon;}
-void sandbox(const std::string& name){
-    activeDir=testRoot/name;fs::create_directories(activeDir);
-    const auto path=activeDir.string();
-#ifdef _WIN32
-    check(_putenv_s("SOULFORGE_SAVE_DIR",path.c_str())==0,"Unable to set isolated CRT save environment");
-#else
-    check(setenv("SOULFORGE_SAVE_DIR",path.c_str(),1)==0,"Unable to set isolated save environment");
-#endif
-    const char* visible=std::getenv("SOULFORGE_SAVE_DIR");
-    check(visible&&fs::path(visible)==activeDir,"CRT getenv does not see test isolation; refusing to construct Game");
-}
 Game fresh(){Game g;g.newGame();check(fs::is_regular_file(activeDir/"soulforge.sav"),"Save was not written to isolated test directory");return g;}
 void tick(Game&g,const Input&in={},int frames=1){for(int i=0;i<frames;i++)g.update(Step,in);}
 // Explicit fixed physics fixture: these unit checks do not depend on authored map art.
@@ -60,13 +49,19 @@ void useDoor(Game&g,int targetRoom,int requirement){
 }
 QuestView quest(const Game&g,int id){for(const auto&q:questEntries(g))if(q.id==id)return q;throw std::runtime_error("Missing quest");}
 void talk(Game&g,int npc,int choice=1){g.npcId=npc;g.dialogueNode=0;g.mode=Mode::Dialogue;chooseDialogue(g,choice);}
-void chooseReward(Game&g){check(g.mode==Mode::Choice,"Expected inherited trait choice");Input in;in.numberPressed[0]=true;tick(g,in);check(g.mode==Mode::Playing,"Trait selection did not resume play");}
+void skipReel(Game& g){
+    if(g.investigation.page!=bell::Page::Opening)return;
+    Input in;in.escPressed=true;tick(g,in);
+    if(g.investigation.film.skip){in={};in.enterPressed=true;tick(g,in);}
+    check(g.investigation.page==bell::Page::None,"Chapter kept input focus after skip");
+}
+void chooseReward(Game&g){check(g.mode==Mode::Choice,"Expected inherited trait choice");Input in;in.numberPressed[0]=true;tick(g,in);skipReel(g);check(g.mode==Mode::Playing,"Trait selection did not resume play");}
 void killFixture(Game&g,int kind){for(auto&e:g.enemies)if(e.kind==kind&&!e.dead){g.damageEnemy(e,100000);return;}throw std::runtime_error("Missing boss fixture");}
 Enemy target(float x=526,float y=352){Enemy e;e.x=x;e.y=y;e.hp=e.maxHp=1000;e.kind=0;e.id=999;e.attackCd=100;return e;}
 
 void worldIntegrity(){
     auto rooms=makeWorld();check(rooms.size()==13,"Expected thirteen source regions including migration templates");
-    check(rooms[0].w==560&&rooms[0].h==44&&rooms[0].districts.size()==7,"Mainland must be one 8960 by 704 map with seven districts");
+    check(rooms[0].w==560&&rooms[0].h==116&&rooms[0].districts.size()==7,"Mainland must be one 8960 by 1856 map with seven districts");
     const std::array<int,7> order{0,1,2,3,9,5,12};
     for(size_t i=0;i<order.size();i++){const auto&d=rooms[0].districts[i];check(d.sourceRoom==order[i]&&d.x==int(i)*1280&&d.width==1280&&mainOffset(order[i])==d.x,"Mainland district coordinates disagree with save migration");}
     check(mainOffset(7)==0&&mainOffset(10)==2560&&mainOffset(4)==-1,"Merged legacy regions resolve incorrectly");
@@ -74,7 +69,7 @@ void worldIntegrity(){
     for(size_t i=0;i<rooms.size();i++){
         const auto&r=rooms[i];check(r.id==int(i),"Room IDs must match vector indices");check(r.tiles.size()==size_t(r.w*r.h),"Invalid tile grid size");if(!r.playable)continue;playable++;
         for(const auto&o:r.objects){
-            check(o.x>=16&&o.x<r.w*Tile-16&&o.y>=0&&o.y<=r.h*Tile,"Object lies outside playable room");
+            check(o.x>=16&&o.x<r.w*Tile-16&&o.y>=(o.kind==ObjectKind::WindPost&&loft::enabled(r)?loft::top*Tile:0)&&o.y<=r.h*Tile,"Object lies outside playable room");
             if(o.kind==ObjectKind::Door){doors++;check(o.targetRoom>=0&&o.targetRoom<int(rooms.size())&&rooms[o.targetRoom].playable,"Door points into a migration template");check(o.targetX>=22&&o.targetX<=rooms[o.targetRoom].w*Tile-22,"Door landing outside destination");check(o.targetRoom==0||r.id==0,"Exploration rooms must connect directly to the one mainland");}
             if(o.kind==ObjectKind::Memory)check(memories.insert(o.id).second,"Duplicate playable memory ID");
             if(o.kind==ObjectKind::Reliquary)check(relics.insert(o.id).second,"Duplicate playable relic ID");
@@ -84,7 +79,7 @@ void worldIntegrity(){
         for(const auto&spawn:r.spawns){check(spawn.id>=0&&spawn.id<256&&spawnIds.insert(spawn.id).second,"Enemy persistence IDs must be unique and in range");if(spawn.kind>=10)bosses++;}
     }
     check(playable==5&&doors==16,"Expected one mainland, four exploration rooms and sixteen directed bypass links");
-    check(memories.size()==26&&memories.count(55)&&relics.size()==17&&npcs.size()==8&&bosses==3&&forges.size()==11,"Playable content census differs from design");
+    check(memories.size()==29&&memories.count(55)&&relics.size()==20&&npcs.size()==8&&bosses==3&&forges.size()==11,"Playable content census differs from design");
     auto shrine=std::find_if(rooms[0].objects.begin(),rooms[0].objects.end(),[](const Object&o){return o.kind==ObjectKind::BodyShrine;});check(shrine!=rooms[0].objects.end()&&shrine->id==int(Body::Eel)&&shrine->x>2560&&shrine->x<3840,"Archive shrine must unlock Eel on mainland");
     for(int tx:{158,318,442,478}){check(rooms[0].at(tx,0)>=TileKind::WardenGate,"Seal does not reach sky boundary");check(rooms[0].at(tx,28)==TileKind::Stone&&rooms[0].at(tx,42)==TileKind::Stone,"Opening a seal removes safe bedrock");}
 
@@ -142,6 +137,7 @@ void authoredProgressionFixture(){
     g.enterRoom(3,800,448);g.mode=Mode::Playing;killFixture(g,11);chooseReward(g);check(g.save.bodies[2]&&g.save.souls[2]&&!g.tileSolid(TileKind::ChoirGate,true),"Choir inheritance or both Choir seals failed");
     authoredRoom(g,0,5040,448);g.player.invuln=999;tick(g,right,100);check(g.player.x>5120&&g.regionId()==9,"Opened Choir seal fails physical passage");
     g.enterRoom(5,800,448);g.mode=Mode::Playing;killFixture(g,12);check(g.bossCount()==3&&g.mode==Mode::Ending&&!g.tileSolid(TileKind::CrownGate,false),"Final boss did not open the ending road");
+    skipReel(g);
     authoredRoom(g,0,7600,448);g.player.invuln=999;tick(g,right,100);check(g.player.x>7680&&g.regionId()==12,"Dawn requires a portal instead of continuous walking");
 
 }
@@ -236,9 +232,44 @@ void legacyVersionTwoMigration(){
         check(migrated.player.weapon==(version==2?Weapon::Shardblade:Weapon::ThreadSickle),"Legacy weapon migration incorrect");
         check(migrated.save.storyFlags[10]==(version==3)&&!migrated.save.storyFlags[23]&&!migrated.save.visited[15],"Expanded save arrays inherited incorrect values");
         check(migrated.rooms.size()==13,"New regions unavailable after migration");migrated.writeSave();
-        std::ifstream in(path);std::string header;std::getline(in,header);check(header.find("SOULFORGE 5 ")==0,"Legacy save did not upgrade to version five");
+        std::ifstream in(path);std::string header;std::getline(in,header);check(header.find("SOULFORGE 7 ")==0,"Legacy save did not upgrade to version seven");
         Game restored;check(restored.hasSave&&restored.save.shards==137&&restored.save.traits==std::vector<int>({0,1,9}),"Migrated save failed reload");
     }
+}
+
+std::string bytes(const fs::path& path){
+    std::ifstream in(path,std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)),{});
+}
+void seededReviewStarts(){
+    auto snapshot=[](uint32_t seed){
+        Game game;game.newGame(seed);
+        Game disk;check(disk.save.seed==seed,"Initial save missed the review seed");
+        return bytes(activeDir/"soulforge.sav");
+    };
+    auto state=snapshot(3468);
+    check(snapshot(3468)==state,"Same review seed changed the opening save");
+    check(snapshot(87421)!=state,"A different seed failed to start a different journey");
+}
+void nestedSaveIsolation(){
+    auto outer=fresh();
+    auto snapshot=bytes(activeDir/"soulforge.sav");
+    fs::path probe;
+    {
+        sf::checks::SaveSandbox nested;
+        probe=nested.path();
+        check(probe!=activeDir,"Nested probe reused the caller's directory");
+        Game game;game.newGame();
+        check(fs::is_regular_file(probe/"soulforge.sav"),"Test save escaped its directory");
+        std::ofstream(probe/"unrelated.txt")<<"leave me";
+    }
+    check(!fs::exists(probe/"soulforge.sav")&&fs::exists(probe/"unrelated.txt"),
+          "Cleanup must remove only known save files");
+    fs::remove(probe/"unrelated.txt");
+    fs::remove(probe);
+    check(bytes(activeDir/"soulforge.sav")==snapshot,"Nested test altered outer save");
+    outer.save.shards+=1;outer.writeSave();
+    check(bytes(activeDir/"soulforge.sav")!=snapshot,"Save override was not restored");
 }
 
 void corruptedSaveFallback(){
@@ -272,9 +303,13 @@ void narrativeQuestsAndChoice(){
 void pointerMenusAndActions(){
     auto g=fresh();
     auto click=[&](int x,int y){Input in;in.mouseX=x;in.mouseY=y;in.mousePressed=true;tick(g,in);};
-    g.mode=Mode::Title;g.selected=3;click(300,180);check(g.mode==Mode::Playing&&g.roomId==0,"Title new journey click missed its visible button");
+    g.mode=Mode::Title;g.selected=3;click(300,180);
+    check(g.mode==Mode::Title&&g.confirmRestart&&g.selected==0,"New journey bypassed the safe confirmation on a populated slot");
+    click(380,250);check(g.mode==Mode::Playing&&g.roomId==0&&!g.confirmRestart,"Confirmed journey did not start");
+    check(g.investigation.page==bell::Page::Opening,"New journey missed the alarm");
+    click(566,341);check(g.mode==Mode::Playing&&g.investigation.page==bell::Page::None,"Skip did not close the alarm");
     use(g,ObjectKind::Forge);g.save.weapons[1]=true;click(460,94);check(g.forgeTab==3,"Arsenal tab click selected wrong forge section");
-    click(130,173);check(g.player.weapon==Weapon::Bellglaive,"Clicking unlocked arsenal weapon did not equip it");
+    click(130,151);check(g.player.weapon==Weapon::Bellglaive,"Clicking unlocked arsenal weapon did not equip it");
     click(568,63);check(g.mode==Mode::Playing,"Forge close pointer missed");
     use(g,ObjectKind::Npc,0);click(300,240);check(g.dialogueNode==2&&g.save.storyFlags[0],"Dialogue option click chose wrong branch");
     click(596,85);check(g.mode==Mode::Playing,"Dialogue close pointer missed");
@@ -334,18 +369,33 @@ void twoRealmResonatorPuzzle(){
 
 void bilingualSettingsPersistence(){
     auto g=fresh();check(g.language==Language::Chinese,"A fresh installation must default to Chinese");g.save.shards=73;g.writeSave();
-    auto bytes=[](const fs::path&p){std::ifstream in(p,std::ios::binary);return std::string((std::istreambuf_iterator<char>(in)),{});};
     auto progressBefore=bytes(activeDir/"soulforge.sav");
     auto click=[&](Game&state,int x,int y){Input in;in.mouseX=x;in.mouseY=y;in.mousePressed=true;tick(state,in);};
     g.mode=Mode::Title;click(g,300,250);check(g.mode==Mode::Settings&&g.settingsReturn==Mode::Title,"Title settings action missing");
     click(g,200,120);check(g.language==Language::English,"Language setting did not switch Chinese to English");
-    click(g,200,152);click(g,200,184);click(g,200,216);check(g.muted&&g.reducedMotion&&g.fullscreen&&g.toggleFullscreenRequested,"Audio, motion or fullscreen setting did not apply");
-    click(g,200,248);check(g.mode==Mode::Title,"Settings return did not restore title");
+    click(g,200,152);click(g,200,184);click(g,200,216);
+    check(g.muted&&!g.screenShake&&!g.reducedMotion&&g.fullscreen&&g.toggleFullscreenRequested,"Shake disabled character movement");
+    click(g,200,248);
+    check(g.mode==Mode::Settings&&g.reducedMotion&&!g.screenShake,"Animation control lost camera preference");
+    click(g,200,280);check(g.mode==Mode::Title,"Settings return did not restore title");
     check(fs::is_regular_file(activeDir/"settings.cfg")&&bytes(activeDir/"soulforge.sav")==progressBefore,"Preferences overwrote game progress or escaped isolated directory");
-    Game restored;check(restored.language==Language::English&&restored.muted&&restored.reducedMotion&&restored.fullscreen&&restored.save.shards==73,"Preferences or progress lost after restart");
+    Game restored;check(restored.language==Language::English&&restored.muted&&!restored.screenShake&&restored.reducedMotion&&restored.fullscreen&&restored.save.shards==73,"Preferences or progress lost after restart");
     restored.mode=Mode::Pause;restored.selected=2;Input enter;enter.enterPressed=true;tick(restored,enter);check(restored.mode==Mode::Settings&&restored.settingsReturn==Mode::Pause,"Pause settings action missing");
     click(restored,200,120);check(restored.language==Language::Chinese,"Language setting did not switch English to Chinese");Input escape;escape.escPressed=true;tick(restored,escape);check(restored.mode==Mode::Pause,"Settings Escape did not return to pause");
     Game chinese;check(chinese.language==Language::Chinese&&chinese.save.shards==73,"Chinese preference did not persist independently from progress");
+    // Old settings record only a camera preference. New animated faces
+    // must play even if a player disabled camera shake in a previous build.
+    {std::ofstream cfg(activeDir/"settings.cfg");cfg<<"1 1 0 1 0 0\n";}
+    Game legacy;
+    check(!legacy.screenShake&&!legacy.reducedMotion&&legacy.save.shards==73,"Legacy shake-off suppressed the new facial animation");
+    legacy.writeSettings();Game again;
+    check(!again.screenShake&&!again.reducedMotion&&again.language==Language::English,"Migrated options were not independent");
+    again.mode=Mode::Settings;again.selected=SettingsMenu::Motion;
+    Input right;right.rightPressed=true;tick(again,right);
+    check(!again.screenShake&&again.reducedMotion,"Reduced detail changed the camera");
+    click(again,200,184);
+    Game reread;check(reread.screenShake&&reread.reducedMotion,"Full shake lost the reduced motion preference");
+    check(bytes(activeDir/"soulforge.sav")==progressBefore,"Option changes altered the original save");
 }
 
 void nonlinearBossOrder(){
@@ -416,7 +466,8 @@ void fourOutcomesAndCyclePersistence(){
         check(g.enemies.size()==expected,"Completed world has the wrong surviving enemies");
         g.writeSave();Game restored;restored.continueGame();
         check(restored.save.endingOutcome==outcome&&restored.save.endingsSeen[outcome-1],"Outcome changed after reloading");
-        restored.mode=Mode::Ending;restored.selected=1;Input enter;enter.enterPressed=true;tick(restored,enter);
+        check(restored.investigation.page==bell::Page::Opening&&restored.investigation.item==harbor::Pier,"Lost final meeting on reload");
+        skipReel(restored);check(restored.mode==Mode::Ending&&!restored.spirit&&restored.save.bell.home.returned,"Meeting did not wake in Matter");restored.selected=1;Input enter;enter.enterPressed=true;tick(restored,enter);
         check(restored.save.cycle==1&&restored.save.endingOutcome==0&&restored.save.endingsSeen[outcome-1]&&!restored.save.bosses[2],"New cycle failed to reset world and preserve ending history");
         Game next;check(next.save.cycle==1&&next.save.endingsSeen[outcome-1],"Ending history did not survive a new-cycle save");
     }
@@ -460,7 +511,7 @@ void endingLiberationOpensShortcuts(){
 }
 
 void explicitQuestsAndTracking(){
-    auto g=fresh();auto entries=questEntries(g);check(entries.size()==9&&quest(g,0).main&&quest(g,0).targetRoom==0&&quest(g,0).targetX>1280,"Quest list lacks main objective or absolute target");
+    auto g=fresh();auto entries=questEntries(g);check(entries.size()==10&&quest(g,0).main&&quest(g,0).targetRoom==0&&quest(g,0).targetX>1280,"Quest list lacks main objective or absolute target");
     for(const auto&q:entries)check(q.targetRoom>=0&&g.rooms[q.targetRoom].playable&&q.targetX>=16&&q.targetX<g.rooms[q.targetRoom].w*Tile,"Quest target points into a removed source map");
     talk(g,0);check(quest(g,1).state==QuestState::Active&&g.save.trackedQuest==1&&g.questNotice.find("QUEST ACCEPTED")!=std::string::npos,"Accept does not activate and track a quest");
     for(int id:{11,12,13}){g.save.collected[id]=true;}const auto memory=std::find_if(g.rooms[0].objects.begin(),g.rooms[0].objects.end(),[](const Object&o){return o.kind==ObjectKind::Memory&&o.id==10;});check(memory!=g.rooms[0].objects.end(),"Quest memory missing");authoredRoom(g,0,memory->x,memory->y);Input interact;interact.interactPressed=true;tick(g,interact);
@@ -470,7 +521,7 @@ void explicitQuestsAndTracking(){
     g.mode=Mode::Playing;Input open;open.questPressed=true;tick(g,open);check(g.mode==Mode::Quests,"V does not open quest list");g.selected=4;Input enter;enter.enterPressed=true;tick(g,enter);check(g.save.trackedQuest==4&&trackedQuest(g).id==4,"Quest list selection does not set tracked objective");tick(g,{},90);check(g.selected==4&&g.save.trackedQuest==4&&g.mode==Mode::Quests,"Held or neutral input repeats quest navigation");
     Game restored;check(restored.save.trackedQuest==4,"Tracked objective does not persist");
     Input next;next.rightPressed=true;tick(g,next);check(g.selected==6,"Quest list next-page button does not reach lower tasks");Input click;click.mouseX=90;click.mouseY=125;click.mousePressed=true;tick(g,click);check(g.selected==7,"Quest list visible row click maps incorrectly");click.mouseX=400;click.mouseY=295;tick(g,click);check(g.save.trackedQuest==7,"Quest track pointer button misses visible target");
-    g.save.bosses[0]=true;g.save.visited[5]=true;check(quest(g,0).title=="END THE BORROWED SONG"&&quest(g,0).targetX>3840&&quest(g,0).targetX<5120,"A bypassed Choir is omitted from the main objective");
+    g.save.bosses[0]=true;g.save.visited[5]=true;check(quest(g,0).title=="WHERE THE LINE BROKE"&&quest(g,0).targetX>3840&&quest(g,0).targetX<5120,"A bypassed Choir is omitted from the main objective");
 }
 
 void continuousBoundaryAndSafeLandings(){
@@ -480,6 +531,10 @@ void continuousBoundaryAndSafeLandings(){
         check(close(enteredX,o.targetX)&&close(enteredY,o.targetY)&&!g.blocked(g.player.rect()),"Door landing required automatic fallback to another checkpoint");tick(g,{},5);check(close(g.player.y,o.targetY)&&g.player.grounded,"Door landing has no stable floor");
     }
 }
+
+#include "buried_story_tests.inc"
+#include "combat_expansion_tests.inc"
+#include "depth_tests.inc"
 
 void deterministicStress(){
     auto g=fresh();g.rng=0x12345678u;g.save.bodies.fill(true);g.save.souls.fill(true);uint32_t r=0xC0FFEEu;
@@ -501,14 +556,15 @@ void deterministicStress(){
 
 int main(){
     try{
-        testRoot=fs::temp_directory_path()/("soulforge-progression-"+std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count()));
-        fs::create_directories(testRoot);std::cout<<"Isolated saves: "<<testRoot.string()<<'\n';
         const std::vector<std::pair<std::string,std::function<void()>>> tests{
             {"world_content_integrity",worldIntegrity},{"held_jump_and_ashwing_physics",jumpPhysics},{"collision_realm_and_revenant",collisionAndRealm},{"water_and_exit_stair",waterLocomotion},
             {"authored_progression_fixture_not_manual_playthrough",authoredProgressionFixture},{"physical_continuous_mainland_and_four_excursions",physicalRegionCorridors},{"projectile_boss_kill_iterator_safety",projectileBossKill},{"twelve_inherited_trait_effects",inheritedTraits},
-            {"death_and_checkpoint",deathCheckpoint},{"build_story_save_roundtrip",saveRoundTrip},{"pending_reward_survives_restart",pendingRewardPersistence},{"legacy_v2_and_v3_to_v5_migration",legacyVersionTwoMigration},{"corrupt_save_backup_recovery",corruptedSaveFallback},{"six_npcs_quests_choices_and_journal",narrativeQuestsAndChoice},{"pointer_menus_and_keyboard_coexistence",pointerMenusAndActions},{"three_distinct_weapon_mechanics",distinctWeaponMechanics},{"symmetric_material_and_spirit_terrain",symmetricRealmTerrain},{"physical_two_realm_resonator_puzzle",twoRealmResonatorPuzzle},{"bilingual_settings_independent_persistence",bilingualSettingsPersistence},{"four_cleared_bypasses_and_guardian_seal",nonlinearBossOrder},{"natural_cavern_and_water_exits",naturalCavernExits},{"hidden_chapel_and_postending_gates",hiddenRegionGates},{"new_characters_and_fourth_ending",newCharactersAndHiddenEnding},{"held_inputs_do_not_reactivate",heldInputsDoNotReactivateMenus},{"four_outcomes_and_cycle_persistence",fourOutcomesAndCyclePersistence},{"v4_to_v5_mainland_and_cleared_guardian_migration",versionFourMigration},{"defeated_enemies_persist_until_new_cycle",persistentEnemyHistory},{"released_ending_enemies_do_not_lock_shortcuts",endingLiberationOpensShortcuts},{"explicit_quest_accept_ready_turnin_tracking",explicitQuestsAndTracking},{"continuous_boundary_and_safe_door_landings",continuousBoundaryAndSafeLandings},{"deterministic_13000_tick_stress",deterministicStress}
+            {"death_and_checkpoint",deathCheckpoint},{"build_story_save_roundtrip",saveRoundTrip},{"pending_reward_survives_restart",pendingRewardPersistence},{"legacy_v2_and_v3_to_v5_migration",legacyVersionTwoMigration},{"seeded_review_starts",seededReviewStarts},{"nested_save_isolation",nestedSaveIsolation},{"corrupt_save_backup_recovery",corruptedSaveFallback},{"six_npcs_quests_choices_and_journal",narrativeQuestsAndChoice},{"pointer_menus_and_keyboard_coexistence",pointerMenusAndActions},{"three_distinct_weapon_mechanics",distinctWeaponMechanics},{"symmetric_material_and_spirit_terrain",symmetricRealmTerrain},{"physical_two_realm_resonator_puzzle",twoRealmResonatorPuzzle},{"bilingual_settings_independent_persistence",bilingualSettingsPersistence},{"four_cleared_bypasses_and_guardian_seal",nonlinearBossOrder},{"natural_cavern_and_water_exits",naturalCavernExits},{"hidden_chapel_and_postending_gates",hiddenRegionGates},{"new_characters_and_fourth_ending",newCharactersAndHiddenEnding},{"held_inputs_do_not_reactivate",heldInputsDoNotReactivateMenus},{"four_outcomes_and_cycle_persistence",fourOutcomesAndCyclePersistence},{"v4_to_v5_mainland_and_cleared_guardian_migration",versionFourMigration},{"defeated_enemies_persist_until_new_cycle",persistentEnemyHistory},{"released_ending_enemies_do_not_lock_shortcuts",endingLiberationOpensShortcuts},{"explicit_quest_accept_ready_turnin_tracking",explicitQuestsAndTracking},{"continuous_boundary_and_safe_door_landings",continuousBoundaryAndSafeLandings},{"buried_city_acceptance_testimony_and_save",buriedStoryChecks},{"boss_patterns_and_expanded_builds",combatExpansionChecks},{"shop_and_save_v6",shopPersistenceChecks},{"physical_depth_routes",depthRoutes},{"deterministic_13000_tick_stress",deterministicStress}
         };
-        int failures=0;for(const auto&test:tests){try{sandbox(test.first);test.second();std::cout<<"PASS "<<test.first<<'\n';}catch(const std::exception&e){failures++;std::cerr<<"FAIL "<<test.first<<": "<<e.what()<<'\n';}}
+        int failures=0;for(const auto&test:tests){try{
+            sf::checks::SaveSandbox saves;
+            activeDir=saves.path();
+            test.second();std::cout<<"PASS "<<test.first<<'\n';}catch(const std::exception&e){failures++;std::cerr<<"FAIL "<<test.first<<": "<<e.what()<<'\n';}}
         std::cout<<(tests.size()-failures)<<'/'<<tests.size()<<" suites passed. Saves were isolated; no manual victory claim.\n";return failures?1:0;
     }catch(const std::exception&e){std::cerr<<"Test harness stopped: "<<e.what()<<'\n';return 2;}
 }
