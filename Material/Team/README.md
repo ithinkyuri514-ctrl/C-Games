@@ -47,7 +47,7 @@ Saves and settings normally live in `%LOCALAPPDATA%\Soulforge`. Tests use isolat
 | [Class responsibilities](Class-responsibilities.md) | All 31 structures in `src/game.h`, supporting modules and two worked examples with source locations. |
 | [Tests and reproduction](Tests/Results.md) | Commands, expected behavior, observations and links to the run log. |
 | [AI use and sources](AI-and-sources.md) | Contributions by feature, generated code, verification, tools and design references. |
-| [Presentation](Soulforge_v3.pptx) | Allow about 12 minutes. Slides 1–9 follow Player and Enemy through a world shift and a collision. Slides 10–15 explain the architecture, and slide 16 covers regression tests. Click the picture on slide 17 in Slide Show view to start the embedded two-minute recording. Every slide has timed English and Chinese notes. |
+| [Presentation](Soulforge_v4.pptx) | Allow about 12 minutes. Slides 1–9 follow Player and Enemy through a world shift and a collision. Slides 10–16 cover the main systems, object ownership, world structure, game modes, saved progress and the core library shared by the game and its tests. Click the picture on slide 17 in Slide Show view to start the embedded two-minute recording. Every slide has timed English and Chinese notes. |
 
 ## Source and data
 
