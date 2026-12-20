@@ -22,7 +22,8 @@ For example, Zhou specified how a creature responds when the player crosses worl
 
 - The counter rule in `src/tether.inc` consumes the opening on one hit. [The twin test](Source/tests/twin_tests.inc) checks both directions, the second hit, the expiry and the absence of a second reward.
 - The item code checks every required ingredient before subtracting any. [The inventory test](Source/tests/adventure_tests.cpp) compares the resulting stock to an independently calculated inventory for all 26 recipes and checks the saved data after reloading.
-- The current presentation has 11 slides, paired English and Chinese notes and a manually started, embedded recording. Its video bytes match the separate gameplay recording.
+- All 17 slides have timed English and Chinese notes. In PowerPoint, the embedded video stayed paused on entry to slide 17 and played when started manually. Its bytes match the standalone MP4.
+- We recorded the Cinder Warden fight with scripted inputs and the original combat rules. At 1:08 the player dashes through a charge, at 1:11 jumps over a ground wave and at 1:17 runs beneath a hammer leap. Health stayed at 100 throughout all 7,200 game updates.
 
 ## Code, dependencies and assets
 

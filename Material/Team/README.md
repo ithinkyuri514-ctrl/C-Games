@@ -47,7 +47,7 @@ Saves and settings normally live in `%LOCALAPPDATA%\Soulforge`. Tests use isolat
 | [Class responsibilities](Class-responsibilities.md) | All 31 structures in `src/game.h`, supporting modules and two worked examples with source locations. |
 | [Tests and reproduction](Tests/Results.md) | Commands, expected behavior, observations and links to the run log. |
 | [AI use and sources](AI-and-sources.md) | Contributions by feature, generated code, verification, tools and design references. |
-| [Presentation](Soulforge_v2.pptx) | Ten English slides and a two-minute gameplay recording on slide 11. Click the picture in Slide Show view. The video is embedded. Every slide has English and Chinese speaker notes. |
+| [Presentation](Soulforge_v2.pptx) | Allow about 12 minutes. Slides 1–16 cover the game and its C++ code in about 10 minutes. On slide 17, click the picture in Slide Show view to start the embedded two-minute video. Every slide has timed English and Chinese speaker notes. |
 
 ## Source and data
 
